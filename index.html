@@ -412,15 +412,11 @@ async function extractRecipe(){
   bar.style.display='flex';
   bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Extraindo receita do vídeo...</span>';
   try{
-    let clientText='';let clientThumb='';let clientTitle='';
+    let clientText='';let clientThumb='';let clientTitle='';let clientVideoId='';
     const isTikTok=url.includes('tiktok.com');
-    const isYouTube=url.includes('youtube.com')||url.includes('youtu.be');
-    const isInsta=url.includes('instagram.com');
 
     if(isTikTok){
-      bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Buscando descrição do TikTok...</span>';
-
-      // Estratégia 1: oEmbed API (mais confiável)
+      bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Buscando dados do TikTok...</span>';
       try{
         const oembedUrl='https://www.tiktok.com/oembed?url='+encodeURIComponent(url);
         const oResp=await fetch(oembedUrl);
@@ -428,54 +424,21 @@ async function extractRecipe(){
           const oData=await oResp.json();
           clientTitle=oData.title||'';
           clientThumb=oData.thumbnail_url||'';
-          console.log('[Marmitas] oEmbed title:',clientTitle);
-          console.log('[Marmitas] oEmbed title length:',clientTitle.length);
-          if(clientTitle)clientText=clientTitle;
+          if(oData.embed_product_id)clientVideoId=oData.embed_product_id;
+          if(clientTitle&&clientTitle.length>10)clientText=clientTitle;
+          console.log('[Marmitas] oEmbed:',{title:clientTitle?.substring(0,80),videoId:clientVideoId,hasThumb:!!clientThumb});
         }
       }catch(e){console.log('[Marmitas] oEmbed falhou:',e.message)}
-
-      // Estratégia 2: Tentar buscar a página HTML diretamente do browser
-      if(!clientText||clientText.length<30){
-        bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Tentando acessar página do TikTok...</span>';
-        try{
-          const pageResp=await fetch(url,{redirect:'follow',headers:{'Accept':'text/html'}});
-          if(pageResp.ok){
-            const html=await pageResp.text();
-            console.log('[Marmitas] HTML do TikTok obtido, tamanho:',html.length);
-            // Tentar extrair descrição do JSON embutido
-            const uniMatch=html.match(/"desc"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-            if(uniMatch){
-              const desc=uniMatch[1].replace(/\\n/g,'\n').replace(/\\"/g,'"').replace(/\\\\/g,'\\').replace(/\\u[\dA-Fa-f]{4}/g,m=>String.fromCodePoint(parseInt(m.slice(2),16)));
-              console.log('[Marmitas] Descrição extraída do HTML:',desc.substring(0,200));
-              if(desc.length>clientText.length)clientText=desc;
-            }
-            // Tentar og:description
-            if(!clientText||clientText.length<30){
-              const ogMatch=html.match(/<meta[^>]*property="og:description"[^>]*content="([^"]*)"/) ||
-                             html.match(/<meta[^>]*content="([^"]*)"[^>]*property="og:description"/);
-              if(ogMatch&&ogMatch[1].length>10){
-                const ogDesc=ogMatch[1].replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#39;/g,"'").replace(/&quot;/g,'"');
-                console.log('[Marmitas] og:description:',ogDesc.substring(0,200));
-                if(ogDesc.length>clientText.length)clientText=ogDesc;
-              }
-            }
-          }
-        }catch(e){console.log('[Marmitas] Fetch HTML falhou (CORS esperado):',e.message)}
-      }
-
-      // Estratégia 3: Se ainda não temos texto mas temos o título, usar o nome do prato
-      // O Worker v4 aceita texto curto e pede pra IA deduzir ingredientes
-      if(!clientText&&clientTitle)clientText=clientTitle;
     }
 
-    // Para TODAS as plataformas: enviar para o Worker
     bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Processando receita com IA...</span>';
     const payload={url};
     if(clientText)payload.text=clientText;
     if(clientThumb)payload.thumbnail=clientThumb;
     if(clientTitle)payload.title=clientTitle;
+    if(clientVideoId)payload.videoId=clientVideoId;
 
-    console.log('[Marmitas] Enviando para Worker:',JSON.stringify({url,textLength:clientText?.length||0,hasThumb:!!clientThumb,title:clientTitle?.substring(0,80)}));
+    console.log('[Marmitas] Enviando para Worker:',JSON.stringify({url,textLength:clientText?.length||0,videoId:clientVideoId,title:clientTitle?.substring(0,80)}));
 
     const resp=await fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const data=await resp.json();
