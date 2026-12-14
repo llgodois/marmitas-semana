@@ -414,8 +414,13 @@ async function extractRecipe(){
   try{
     let clientText='';let clientThumb='';let clientTitle='';
     const isTikTok=url.includes('tiktok.com');
+    const isYouTube=url.includes('youtube.com')||url.includes('youtu.be');
+    const isInsta=url.includes('instagram.com');
+
     if(isTikTok){
       bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Buscando descrição do TikTok...</span>';
+
+      // Estratégia 1: oEmbed API (mais confiável)
       try{
         const oembedUrl='https://www.tiktok.com/oembed?url='+encodeURIComponent(url);
         const oResp=await fetch(oembedUrl);
@@ -423,17 +428,59 @@ async function extractRecipe(){
           const oData=await oResp.json();
           clientTitle=oData.title||'';
           clientThumb=oData.thumbnail_url||'';
-          if(clientTitle&&clientTitle.length>15)clientText=clientTitle;
+          console.log('[Marmitas] oEmbed title:',clientTitle);
+          console.log('[Marmitas] oEmbed title length:',clientTitle.length);
+          if(clientTitle)clientText=clientTitle;
         }
-      }catch(e){console.log('oEmbed falhou, tentando via Worker...')}
+      }catch(e){console.log('[Marmitas] oEmbed falhou:',e.message)}
+
+      // Estratégia 2: Tentar buscar a página HTML diretamente do browser
+      if(!clientText||clientText.length<30){
+        bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Tentando acessar página do TikTok...</span>';
+        try{
+          const pageResp=await fetch(url,{redirect:'follow',headers:{'Accept':'text/html'}});
+          if(pageResp.ok){
+            const html=await pageResp.text();
+            console.log('[Marmitas] HTML do TikTok obtido, tamanho:',html.length);
+            // Tentar extrair descrição do JSON embutido
+            const uniMatch=html.match(/"desc"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+            if(uniMatch){
+              const desc=uniMatch[1].replace(/\\n/g,'\n').replace(/\\"/g,'"').replace(/\\\\/g,'\\').replace(/\\u[\dA-Fa-f]{4}/g,m=>String.fromCodePoint(parseInt(m.slice(2),16)));
+              console.log('[Marmitas] Descrição extraída do HTML:',desc.substring(0,200));
+              if(desc.length>clientText.length)clientText=desc;
+            }
+            // Tentar og:description
+            if(!clientText||clientText.length<30){
+              const ogMatch=html.match(/<meta[^>]*property="og:description"[^>]*content="([^"]*)"/) ||
+                             html.match(/<meta[^>]*content="([^"]*)"[^>]*property="og:description"/);
+              if(ogMatch&&ogMatch[1].length>10){
+                const ogDesc=ogMatch[1].replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#39;/g,"'").replace(/&quot;/g,'"');
+                console.log('[Marmitas] og:description:',ogDesc.substring(0,200));
+                if(ogDesc.length>clientText.length)clientText=ogDesc;
+              }
+            }
+          }
+        }catch(e){console.log('[Marmitas] Fetch HTML falhou (CORS esperado):',e.message)}
+      }
+
+      // Estratégia 3: Se ainda não temos texto mas temos o título, usar o nome do prato
+      // O Worker v4 aceita texto curto e pede pra IA deduzir ingredientes
+      if(!clientText&&clientTitle)clientText=clientTitle;
     }
+
+    // Para TODAS as plataformas: enviar para o Worker
     bar.innerHTML='<div class="ex-spinner"></div><span class="ex-text">Processando receita com IA...</span>';
     const payload={url};
     if(clientText)payload.text=clientText;
     if(clientThumb)payload.thumbnail=clientThumb;
     if(clientTitle)payload.title=clientTitle;
+
+    console.log('[Marmitas] Enviando para Worker:',JSON.stringify({url,textLength:clientText?.length||0,hasThumb:!!clientThumb,title:clientTitle?.substring(0,80)}));
+
     const resp=await fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const data=await resp.json();
+    console.log('[Marmitas] Resposta do Worker:',JSON.stringify(data).substring(0,500));
+
     if(data.success&&(data.ingredients?.length||data.steps?.length)){
       if(data.ingredients?.length)document.getElementById('fIngr').value=data.ingredients.join('\n');
       if(data.steps?.length)document.getElementById('fSteps').value=data.steps.join('\n');
@@ -441,12 +488,16 @@ async function extractRecipe(){
       if(data.title&&!document.getElementById('fName').value)document.getElementById('fName').value=data.title;
       bar.innerHTML='<span class="ex-text ex-ok">✓ Receita extraída! Confira e ajuste se necessário.</span>';
     } else {
-      bar.innerHTML='<span class="ex-text ex-fail">Não consegui extrair. Adicione manualmente.</span>';
+      const errMsg=data.error||'Sem dados';
+      const debugInfo=data.debug?` (texto: ${data.debug.textLength||0} chars)`:'';
+      console.log('[Marmitas] Extração falhou:',errMsg,debugInfo);
+      bar.innerHTML=`<span class="ex-text ex-fail">Não consegui extrair.${debugInfo} Adicione manualmente.</span>`;
     }
   } catch(e){
+    console.error('[Marmitas] Erro:',e);
     bar.innerHTML='<span class="ex-text ex-fail">Erro de conexão. Tente novamente.</span>';
   }
-  setTimeout(()=>{bar.style.display='none'},5000);
+  setTimeout(()=>{bar.style.display='none';btn.style.display='inline-block'},8000);
 }
 
 /* ADD/EDIT */
