@@ -444,15 +444,78 @@ async function extractRecipe(){
     const data=await resp.json();
     console.log('[Marmitas] Resposta do Worker:',JSON.stringify(data).substring(0,500));
 
-    if(data.success&&(data.ingredients?.length||data.steps?.length)){
-      if(data.ingredients?.length)document.getElementById('fIngr').value=data.ingredients.join('\n');
-      if(data.steps?.length)document.getElementById('fSteps').value=data.steps.join('\n');
-      if(data.protein){const sel=document.getElementById('fProt');const opts=[...sel.options].map(o=>o.value);if(opts.includes(data.protein))sel.value=data.protein}
-      if(data.title&&!document.getElementById('fName').value)document.getElementById('fName').value=data.title;
+    let finalIngr=data.ingredients||[];
+    let finalSteps=data.steps||[];
+    let finalProtein=data.protein||'';
+
+    // Se Worker retornou texto mas sem ingredientes/steps, tenta parse local
+    if(data.success&&(!finalIngr.length||!finalSteps.length)&&data.title&&data.title.length>50){
+      console.log('[Marmitas] Worker sem ingr/steps, tentando parse local do título...');
+      const t=data.title;
+      const stH=/[Mm]odo de [PpFf][a-zç]*|[Pp]reparo|[Cc]omo [Ff]azer|[Pp]asso a [Pp]asso|[Ii]nstru[cç][oõ]es/;
+      const ingrH=/[Ii]ngredientes?[^:]*|(?:^|\.\s+|\n)([Mm]olho|[Tt]empero)(?=\s*:)/;
+      if(!finalIngr.length){
+        // Tenta encontrar seção de ingredientes
+        let im=t.match(new RegExp('(?:'+ingrH.source+')[:\\s]+([\\s\\S]*?)(?:'+stH.source+'|$)'));
+        // Fallback: se não achou, tenta pegar tudo entre headers genéricos
+        if(!im)im=t.match(new RegExp('(?:'+ingrH.source+')[:\\s]+([\\s\\S]*?)(?:Coloque|Misture|Comece|Primeiro|Em uma)'));
+        if(im){
+          let raw='';for(let g=im.length-1;g>=1;g--){if(im[g]&&im[g].length>10){raw=im[g].trim();break}}
+          if(raw){
+            if(raw.includes('\n')){raw.split(/\n+/).forEach(l=>{const c=l.replace(/^[\s\-•·,;]+/,'').trim();if(c.length>2&&c.length<150&&!/^(publ|siga|@|#|quer |link |todas)/i.test(c))finalIngr.push(c)})}
+            if(!finalIngr.length){
+              raw.split(/\s+(?=\d[\d/]*\s*(?:g\b|kg\b|ml\b|l\b|colher|dente|xícar|unid|pitad|lata|pacot|talo))/).forEach(p=>{
+                const c=p.replace(/@\S+/g,'').trim();
+                if(c.length>2&&c.length<150&&!/^(publ|siga|@|#|quer |link |todas)/i.test(c))finalIngr.push(c)
+              })
+            }
+            if(!finalIngr.length){raw.split(/[,;]+/).forEach(l=>{const c=l.trim();if(c.length>2&&c.length<150)finalIngr.push(c)})}
+          }
+        }
+        // Último fallback: sem headers, procura quantidades no texto inteiro (antes das frases imperativas)
+        if(!finalIngr.length){
+          const qtyParts=t.split(/\s+(?=(?:Coloque|Misture|Comece|Primeiro|Em uma|Corte|Tempere|Adicione|Acrescente)\b)/);
+          if(qtyParts.length>=2){
+            const beforeSteps=qtyParts[0];
+            beforeSteps.split(/\s+(?=\d[\d/]*\s*(?:g\b|kg\b|ml\b|l\b|colher|dente|xícar|unid|pitad|lata|pacot|talo))/).forEach(p=>{
+              const c=p.replace(/@\S+/g,'').trim();
+              if(c.length>3&&c.length<150&&/^\d/.test(c))finalIngr.push(c)
+            })
+          }
+        }
+      }
+      if(!finalSteps.length){
+        let sm=t.match(new RegExp('(?:'+stH.source+')[:\\s]+([\\s\\S]*?)(?:Obs:|Dica:|Publ|#|$)'));
+        // Fallback: procura frases imperativas
+        if(!sm){
+          const impMatch=t.match(/((?:Coloque|Misture|Comece|Primeiro|Em uma|Corte|Tempere|Adicione)\b[\s\S]*?)(?:Obs:|Dica:|Publ|#|$)/);
+          if(impMatch)sm={1:impMatch[1]};
+        }
+        if(sm){
+          const raw=(sm[1]||sm).trim();
+          raw.split(/\.\s+(?=[A-Z])/).forEach(l=>{const c=l.replace(/^[\s\-•·\d.)]+/,'').trim();if(c.length>5&&c.length<300&&!/^(publ|siga|@|#|obs:|dica:)/i.test(c))finalSteps.push(c.endsWith('.')?c:c+'.')});
+          if(!finalSteps.length&&raw.includes('\n')){raw.split(/\n+/).forEach(l=>{const c=l.replace(/^[\s\-•·\d.)]+/,'').trim();if(c.length>5&&c.length<300)finalSteps.push(c)})}
+        }
+      }
+      if(!finalProtein){
+        const tl=t.toLowerCase();
+        if(tl.includes('frango')||tl.includes('teriyaki'))finalProtein='frango';
+        else if(/til[aá]pia|peixe|salm[aã]o|atum/.test(tl))finalProtein='peixe';
+        else if(/picanha su[ií]n|porco|su[ií]n|bacon/.test(tl))finalProtein='porco';
+        else if(/picanha|carne|boi|alcatra|costela/.test(tl))finalProtein='carne';
+      }
+      console.log('[Marmitas] Parse local:',finalIngr.length,'ingr,',finalSteps.length,'steps, protein:',finalProtein);
+    }
+
+    if(data.success&&(finalIngr.length||finalSteps.length)){
+      if(finalIngr.length)document.getElementById('fIngr').value=finalIngr.join('\n');
+      if(finalSteps.length)document.getElementById('fSteps').value=finalSteps.join('\n');
+      if(finalProtein){const sel=document.getElementById('fProt');const opts=[...sel.options].map(o=>o.value);if(opts.includes(finalProtein))sel.value=finalProtein}
+      if(data.title&&!document.getElementById('fName').value)document.getElementById('fName').value=data.title.split('\n')[0].substring(0,100);
       bar.innerHTML='<span class="ex-text ex-ok">✓ Receita extraída! Confira e ajuste se necessário.</span>';
     } else {
       const errMsg=data.error||'Sem dados';
-      const debugInfo=data.debug?` (texto: ${data.debug.textLength||0} chars)`:'';
+      const debugInfo=data.debug?` (texto: ${data.debug.textLen||0} chars)`:'';
       console.log('[Marmitas] Extração falhou:',errMsg,debugInfo);
       bar.innerHTML=`<span class="ex-text ex-fail">Não consegui extrair.${debugInfo} Adicione manualmente.</span>`;
     }
