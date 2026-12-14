@@ -68,23 +68,17 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .section-head{padding:0 28px 20px;display:flex;align-items:flex-end;justify-content:space-between}
 .sh-eyebrow{font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--text3);margin-bottom:6px}
 .sh-title{font-family:'Instrument Serif',Georgia,serif;font-size:clamp(1.6rem,4vw,2.2rem);font-weight:400;letter-spacing:-.02em}
-.section-arrows{display:flex;gap:6px}
-.arrow-btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--border2);background:var(--surface);color:var(--text2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .2s}
-.arrow-btn:hover{background:var(--surface2);color:var(--text)}
-.arrow-btn svg{width:18px;height:18px}
 
-/* ===== CAROUSEL ===== */
-.carousel{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding:0 28px 32px;scroll-padding:0 28px}
-.carousel::-webkit-scrollbar{height:4px}
-.carousel::-webkit-scrollbar-track{background:var(--surface);border-radius:4px;margin:0 28px}
-.carousel::-webkit-scrollbar-thumb{background:var(--text3);border-radius:4px}
-.carousel::-webkit-scrollbar-thumb:hover{background:var(--text2)}
+/* ===== GRID ===== */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:24px;padding:0 28px 32px}
+@media(min-width:1200px){.grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:639px){.grid{grid-template-columns:1fr 1fr;gap:14px;padding:0 16px 24px}}
+@media(max-width:420px){.grid{grid-template-columns:1fr}}
 
 /* ===== CARDS ===== */
-.card{flex:0 0 280px;scroll-snap-align:start;position:relative;cursor:default;transition:transform .3s}
+.card{position:relative;cursor:default;transition:transform .3s}
 .card:hover{transform:translateY(-4px)}
 .card.hidden{display:none}
-@media(min-width:640px){.card{flex:0 0 300px}}
 
 .card-img{position:relative;width:100%;aspect-ratio:3/4;border-radius:var(--r-xl);overflow:hidden;background:var(--surface)}
 .card-img img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .4s}
@@ -397,14 +391,14 @@ function render(recs){
   let h='';
   ds.forEach((date,si)=>{
     const dishes=gr[date],uid='c'+si;
-    h+=`<section class="section"><div class="section-head"><div><div class="sh-eyebrow">${esc(dN(date))}</div><div class="sh-title">${esc(fD(date))}</div></div><div class="section-arrows"><button class="arrow-btn" onclick="scr('${uid}',-1)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button><button class="arrow-btn" onclick="scr('${uid}',1)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></button></div></div><div class="carousel" id="${uid}">`;
+    h+=`<section class="section"><div class="section-head"><div><div class="sh-eyebrow">${esc(dN(date))}</div><div class="sh-title">${esc(fD(date))}</div></div></div><div class="grid" id="${uid}">`;
     dishes.forEach(d=>{
       const pi=PR[d.protein]||{l:d.protein||'?',e:'🍽️',c:'#888'};const hp=!!d.photo;const dm=d.link?dom(d.link):'';
       h+=`<div class="card${hp?'':' card-nophoto'}" data-prot="${esc(d.protein||'')}" data-mr="${mR(d)}" data-id="${d.id}">`;
       h+=`<div class="card-admin"><button class="ca-btn edit" onclick="eD(${d.id})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button><button class="ca-btn del" onclick='xD(${d.id},"${esc(d.name).replace(/"/g,"&quot;")}")'><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button></div>`;
       h+=`<div class="card-img">`;
       if(hp)h+=`<img src="${esc(d.photo)}" alt="${esc(d.name)}" loading="lazy">`;
-      else h+=`<div class="nophoto-icon">🍽️</div>`;
+      else h+=`<img class="tt-thumb" data-link="${esc(d.link||'')}" alt="${esc(d.name)}" style="display:none" loading="lazy"><div class="nophoto-icon">🍽️</div>`;
       h+=`<span class="card-tag" style="background:${pi.c}cc">${pi.e} ${pi.l}</span>`;
       if(d.link)h+=`<a class="card-link" href="${esc(d.link)}" target="_blank" rel="noopener">${TT} Receita</a>`;
       h+=`</div><div class="card-meta">`;
@@ -416,12 +410,22 @@ function render(recs){
     h+=`</div></section>`;
   });
   app.innerHTML=h;apF();
+  // Try fetching TikTok thumbnails for cards without photos
+  document.querySelectorAll('.tt-thumb').forEach(async img=>{
+    const link=img.dataset.link;if(!link)return;
+    const url=await getTTThumb(link);
+    if(url){img.src=url;img.style.display='block';const icon=img.nextElementSibling;if(icon)icon.style.display='none';img.closest('.card').classList.remove('card-nophoto')}
+  });
 }
-
-function scr(id,dir){const el=document.getElementById(id);if(el)el.scrollBy({left:dir*316,behavior:'smooth'})}
 function eD(id){const r=allR.find(x=>x.id===id);if(r)openEdit(r)}
 function xD(id,nm){askDel(id,nm)}
 async function load(){allR=await dA('recipes');render(allR)}
+
+/* == TIKTOK THUMBNAIL == */
+async function getTTThumb(url){
+  if(!url||!url.includes('tiktok.com'))return null;
+  try{const r=await fetch('https://www.tiktok.com/oembed?url='+encodeURIComponent(url));if(!r.ok)return null;const j=await r.json();return j.thumbnail_url||null}catch(e){return null}
+}
 
 /* == SEED == */
 async function seed(){
