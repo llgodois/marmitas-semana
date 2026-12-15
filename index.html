@@ -68,6 +68,25 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .dd-item.on .dd-cnt{opacity:.8}
 .dd-sep{height:1px;background:var(--border);margin:4px 8px}
 
+/* INGREDIENT SEARCH */
+.ingr-search-wrap{position:relative;display:flex;align-items:center}
+.ingr-search{width:180px;padding:7px 30px 7px 32px;border-radius:30px;border:1px solid var(--border2);background:transparent;color:var(--text);font-family:inherit;font-size:.78rem;font-weight:600;outline:none;transition:all .2s}
+.ingr-search::placeholder{color:var(--text3)}
+.ingr-search:focus{border-color:var(--accent);background:var(--surface);width:240px}
+.ingr-search.has-filter{border-color:var(--accent);color:var(--accent)}
+.ingr-search-icon{position:absolute;left:12px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--text3)}
+.ingr-search-icon svg{width:14px;height:14px}
+.ingr-search:focus~.ingr-search-icon svg{stroke:var(--accent)}
+.ingr-clear{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;border:none;background:var(--accent);color:#fff;cursor:pointer;display:none;align-items:center;justify-content:center;font-size:10px;padding:0;line-height:1}
+.ingr-clear.show{display:flex}
+.ingr-dd{position:absolute;top:calc(100% + 8px);left:0;min-width:260px;background:var(--bg2);border:1px solid var(--border2);border-radius:var(--r-md);padding:6px;box-shadow:0 12px 40px rgba(0,0,0,.5);display:none;z-index:200;max-height:280px;overflow-y:auto}
+.ingr-dd.open{display:block}
+.ingr-dd .dd-item{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:var(--r-sm);cursor:pointer;font-size:.8rem;color:var(--text2);transition:all .15s;gap:8px}
+.ingr-dd .dd-item:hover{background:var(--surface);color:var(--text)}
+.ingr-dd .dd-item.on{background:var(--accent);color:#fff}
+.ingr-dd .dd-item .dd-cnt{font-size:.68rem;opacity:.6;font-weight:600}
+.ingr-dd .dd-item.on .dd-cnt{opacity:.8}
+
 /* WEEK LAYOUT */
 .section{padding:36px 0 0}
 .section-head{padding:0 24px 16px;display:flex;align-items:flex-end;gap:12px}
@@ -226,6 +245,7 @@ select.fi{cursor:pointer;appearance:none;background-image:url("data:image/svg+xm
 <div class="admin-bar">
   <span>Modo Admin</span>
   <div class="ab-actions">
+    <button class="ab-btn" onclick="syncNow()">☁️ Sincronizar</button>
     <button class="ab-btn" onclick="exportData()">Exportar</button>
     <button class="ab-btn" onclick="document.getElementById('importFile').click()">Importar</button>
     <button class="ab-btn" onclick="logout()">Sair</button>
@@ -267,12 +287,11 @@ select.fi{cursor:pointer;appearance:none;background-image:url("data:image/svg+xm
     </button>
     <div class="dd" id="ddRating"></div>
   </div>
-  <div style="position:relative">
-    <button class="fb-toggle" id="fbIngr" onclick="toggleDD('ddIngr')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/><path d="M8 12l2 2 4-4"/></svg>
-      <span id="fbIngrLabel">Ingredientes</span>
-    </button>
-    <div class="dd" id="ddIngr" style="min-width:240px"></div>
+  <div class="ingr-search-wrap">
+    <input class="ingr-search" type="text" id="ingrSearch" placeholder="Buscar ingrediente..." autocomplete="off">
+    <span class="ingr-search-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg></span>
+    <button class="ingr-clear" id="ingrClear" onclick="clearIngr()">✕</button>
+    <div class="ingr-dd" id="ddIngr"></div>
   </div>
   <button class="fb-toggle" id="fbClear" style="display:none" onclick="clearAll()">✕ Limpar</button>
   <div class="fb-spacer"></div>
@@ -359,6 +378,21 @@ function dG(s,k){return new Promise((ok,no)=>{const r=db.transaction(s,'readonly
 function dA(s){return new Promise((ok,no)=>{const r=db.transaction(s,'readonly').objectStore(s).getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 function dD(s,k){return new Promise((ok,no)=>{const r=db.transaction(s,'readwrite').objectStore(s).delete(k);r.onsuccess=()=>ok();r.onerror=()=>no(r.error)})}
 
+/* CLOUD SYNC */
+let authToken=null;
+async function cloudLoad(){
+  try{const r=await fetch(WORKER_URL+'/recipes',{signal:AbortSignal.timeout(5000)});if(!r.ok)return null;const d=await r.json();console.log('[Marmitas] Cloud: carregou',d.length,'receitas');return d}catch(e){console.log('[Marmitas] Cloud load falhou:',e.message);return null}
+}
+async function cloudSave(){
+  if(!authToken){console.log('[Marmitas] Cloud save: sem auth');return}
+  try{const recs=await dA('recipes');await fetch(WORKER_URL+'/recipes',{method:'POST',headers:{'Content-Type':'application/json','X-Auth':authToken},body:JSON.stringify(recs),signal:AbortSignal.timeout(10000)});console.log('[Marmitas] Cloud: salvou',recs.length,'receitas')}catch(e){console.log('[Marmitas] Cloud save falhou:',e.message)}
+}
+function genUID(){return Date.now().toString(36)+'_'+Math.random().toString(36).substr(2,6)}
+async function syncNow(){
+  if(!authToken){alert('Faça login como admin primeiro');return}
+  try{await cloudSave();alert('✓ Sincronizado com sucesso!')}catch(e){alert('Erro ao sincronizar: '+e.message)}
+}
+
 /* AUTH */
 let isA=false;
 async function sha(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -368,10 +402,10 @@ async function doLogin(){
   const cr=await dG('settings','creds');
   const uh=await sha(u),ph=await sha(p);
   let creds=cr;if(!creds){creds={uh:await sha('lucas'),ph:await sha('marmitas2026')}}
-  if(uh===creds.uh&&ph===creds.ph){isA=true;document.body.classList.add('admin-mode');document.getElementById('adminBtn').classList.add('active');closeM('loginModal');er.classList.remove('show');try{sessionStorage.setItem('ma','1')}catch(e){}}
+  if(uh===creds.uh&&ph===creds.ph){isA=true;authToken=ph;document.body.classList.add('admin-mode');document.getElementById('adminBtn').classList.add('active');closeM('loginModal');er.classList.remove('show');try{sessionStorage.setItem('ma','1');sessionStorage.setItem('at',ph)}catch(e){}}
   else er.classList.add('show');
 }
-function logout(){isA=false;document.body.classList.remove('admin-mode');document.getElementById('adminBtn').classList.remove('active');try{sessionStorage.removeItem('ma')}catch(e){}}
+function logout(){isA=false;authToken=null;document.body.classList.remove('admin-mode');document.getElementById('adminBtn').classList.remove('active');try{sessionStorage.removeItem('ma');sessionStorage.removeItem('at')}catch(e){}}
 document.getElementById('adminBtn').onclick=()=>{if(isA)logout();else{openM('loginModal');setTimeout(()=>document.getElementById('lUser').focus(),100)}};
 document.getElementById('lPass').onkeydown=e=>{if(e.key==='Enter')doLogin()};
 document.getElementById('lUser').onkeydown=e=>{if(e.key==='Enter')document.getElementById('lPass').focus()};
@@ -381,6 +415,11 @@ function closeM(id){document.getElementById(id).classList.remove('open')}
 /* FILTER TOGGLE */
 let filtersVisible=false;
 document.getElementById('filterBtn').onclick=()=>{filtersVisible=!filtersVisible;document.getElementById('filterBar').style.display=filtersVisible?'flex':'none';document.getElementById('filterBtn').classList.toggle('active',filtersVisible)};
+
+/* INGREDIENT SEARCH EVENTS */
+document.getElementById('ingrSearch').addEventListener('input',function(){updateIngrDD(this.value);document.getElementById('ddIngr').classList.add('open')});
+document.getElementById('ingrSearch').addEventListener('focus',function(){updateIngrDD(this.value);document.getElementById('ddIngr').classList.add('open')});
+document.addEventListener('click',function(e){if(!e.target.closest('.ingr-search-wrap'))document.getElementById('ddIngr').classList.remove('open')});
 
 /* PHOTO */
 let curP=null;
@@ -560,7 +599,9 @@ async function saveRecipe(){
   const eid=document.getElementById('editId').value;
   const r={date:document.getElementById('fDate').value,name:document.getElementById('fName').value.trim(),protein:document.getElementById('fProt').value,link:document.getElementById('fLink').value.trim(),photo:curP||'',lucas:+document.getElementById('spL').dataset.v,angela:+document.getElementById('spA').dataset.v,ingredients:lines(document.getElementById('fIngr').value),steps:lines(document.getElementById('fSteps').value)};
   if(!r.name||!r.date){alert('Preencha nome e data');return}
-  if(eid)r.id=+eid;await dP('recipes',r);closeM('recipeModal');await load();
+  if(eid){r.id=+eid;const old=allR.find(x=>x.id===+eid);if(old&&old.uid)r.uid=old.uid}
+  else r.uid=genUID();
+  await dP('recipes',r);closeM('recipeModal');await load();cloudSave();
 }
 
 /* DETAIL */
@@ -588,7 +629,7 @@ function openDetail(id){
 let dId=null;
 function askDel(id,nm){dId=id;document.getElementById('cfmTxt').textContent=`Excluir "${nm}"?`;document.getElementById('cfmDlg').classList.add('open')}
 function closeCfm(){document.getElementById('cfmDlg').classList.remove('open');dId=null}
-document.getElementById('cfmYes').onclick=async()=>{if(dId!=null){await dD('recipes',dId);closeCfm();await load()}}
+document.getElementById('cfmYes').onclick=async()=>{if(dId!=null){await dD('recipes',dId);closeCfm();await load();cloudSave()}}
 
 /* EXPORT/IMPORT */
 async function exportData(){const d=await dA('recipes');const b=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='marmitas_'+new Date().toISOString().slice(0,10)+'.json';a.click()}
@@ -615,26 +656,35 @@ function buildFilterDDs(){
   document.getElementById('fbRating').classList.toggle('has-filter',fRating!=='all');
 
   const ingrCounts={};allR.forEach(r=>(r.ingredients||[]).forEach(ig=>{const k=ig.toLowerCase();ingrCounts[k]=(ingrCounts[k]||0)+1}));
-  const sortedIngr=Object.entries(ingrCounts).sort((a,b)=>b[1]-a[1]);
-  let ih='';
-  if(sortedIngr.length){
-    ih+=`<div class="dd-item${fIngr==='all'?' on':''}" onclick="setIF('all')">Todos<span class="dd-cnt">${allR.length}</span></div>`;
-    ih+=`<div class="dd-sep"></div>`;
-    sortedIngr.forEach(([k,c])=>ih+=`<div class="dd-item${fIngr===k?' on':''}" onclick="setIF('${esc(k)}')">${esc(k)}<span class="dd-cnt">${c}</span></div>`);
-  } else {
-    ih+=`<div class="dd-item on">Nenhum ingrediente cadastrado</div>`;
-  }
-  document.getElementById('ddIngr').innerHTML=ih;
-  document.getElementById('fbIngrLabel').textContent=fIngr==='all'?'Ingredientes':fIngr;
-  document.getElementById('fbIngr').classList.toggle('has-filter',fIngr!=='all');
+  window._allIngr=Object.entries(ingrCounts).sort((a,b)=>b[1]-a[1]);
+  const ingrInput=document.getElementById('ingrSearch');
+  if(fIngr!=='all'){ingrInput.value=fIngr;ingrInput.classList.add('has-filter');document.getElementById('ingrClear').classList.add('show')}
+  else{if(document.activeElement!==ingrInput)ingrInput.value='';ingrInput.classList.remove('has-filter');document.getElementById('ingrClear').classList.remove('show')}
+  updateIngrDD(ingrInput.value);
 
   const hasF=fProt!=='all'||fRating!=='all'||fIngr!=='all';
   document.getElementById('fbClear').style.display=hasF?'':'none';
 }
 function setPF(v){fProt=v;document.querySelectorAll('.dd').forEach(d=>d.classList.remove('open'));apF();buildFilterDDs()}
 function setRF2(v){fRating=v;document.querySelectorAll('.dd').forEach(d=>d.classList.remove('open'));apF();buildFilterDDs()}
-function setIF(v){fIngr=v;document.querySelectorAll('.dd').forEach(d=>d.classList.remove('open'));apF();buildFilterDDs()}
-function clearAll(){fProt='all';fRating='all';fIngr='all';apF();buildFilterDDs()}
+function setIF(v){fIngr=v;document.getElementById('ddIngr').classList.remove('open');apF();buildFilterDDs()}
+function pickIngr(k){fIngr=k;document.getElementById('ingrSearch').value=k;document.getElementById('ddIngr').classList.remove('open');apF();buildFilterDDs()}
+function clearIngr(){fIngr='all';document.getElementById('ingrSearch').value='';document.getElementById('ddIngr').classList.remove('open');apF();buildFilterDDs()}
+function updateIngrDD(query){
+  const dd=document.getElementById('ddIngr');
+  const list=window._allIngr||[];
+  const q=(query||'').toLowerCase().trim();
+  const filtered=q?list.filter(([k])=>k.includes(q)):list;
+  let ih='';
+  if(filtered.length){
+    filtered.slice(0,25).forEach(([k,c])=>ih+=`<div class="dd-item${fIngr===k?' on':''}" onclick="pickIngr('${esc(k)}')">${esc(k)}<span class="dd-cnt">${c}</span></div>`);
+    if(filtered.length>25)ih+=`<div class="dd-item" style="color:var(--text3);cursor:default;font-size:.7rem">+${filtered.length-25} mais...</div>`;
+  } else {
+    ih+=`<div class="dd-item" style="cursor:default;color:var(--text3)">Nenhum ingrediente encontrado</div>`;
+  }
+  dd.innerHTML=ih;
+}
+function clearAll(){fProt='all';fRating='all';fIngr='all';document.getElementById('ingrSearch').value='';apF();buildFilterDDs()}
 
 function apF(){
   const sections=document.querySelectorAll('.section');
@@ -748,8 +798,25 @@ async function seed(){
 }
 
 async function init(){
-  await odb();await seed();bSP('spL');bSP('spA');await load();
-  try{if(sessionStorage.getItem('ma')==='1'){isA=true;document.body.classList.add('admin-mode');document.getElementById('adminBtn').classList.add('active')}}catch(e){}
+  await odb();bSP('spL');bSP('spA');
+  // Try cloud first, fallback to local
+  const cloudRecs=await cloudLoad();
+  if(cloudRecs&&cloudRecs.length>0){
+    // Clear local and replace with cloud data
+    const existing=await dA('recipes');
+    for(const r of existing)await dD('recipes',r.id);
+    for(const r of cloudRecs){delete r.id;await dP('recipes',r)}
+    console.log('[Marmitas] Sincronizado da cloud:',cloudRecs.length,'receitas');
+  } else {
+    await seed();
+  }
+  await load();
+  try{
+    if(sessionStorage.getItem('ma')==='1'){
+      isA=true;authToken=sessionStorage.getItem('at')||null;
+      document.body.classList.add('admin-mode');document.getElementById('adminBtn').classList.add('active');
+    }
+  }catch(e){}
 }
 init();
 </script>
